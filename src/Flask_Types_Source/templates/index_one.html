@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Sabertooth 2x12 Differential Drive</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #121212;
+            color: #e0e0e0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 1.5rem;
+            margin: 0;
+            touch-action: none;
+            user-select: none;
+        }
+        .card {
+            background: #1e1e1e;
+            border-radius: 14px;
+            padding: 1.5rem;
+            width: 100%;
+            max-width: 380px;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h2 { margin: 0 0 0.25rem 0; }
+        .status {
+            font-size: 0.85rem;
+            color: #888;
+            margin-bottom: 1.25rem;
+        }
+        #joystick-zone {
+            position: relative;
+            width: 240px;
+            height: 240px;
+            border-radius: 50%;
+            background: radial-gradient(circle, #262626 0%, #171717 100%);
+            border: 2px solid #333;
+            margin-bottom: 1.25rem;
+            cursor: grab;
+        }
+        #joystick-zone:active { cursor: grabbing; }
+        /* Crosshairs */
+        #joystick-zone::before, #joystick-zone::after {
+            content: "";
+            position: absolute;
+            background: rgba(255, 255, 255, 0.08);
+            pointer-events: none;
+        }
+        #joystick-zone::before {
+            top: 50%; left: 10%; right: 10%; height: 1px;
+        }
+        #joystick-zone::after {
+            left: 50%; top: 10%; bottom: 10%; width: 1px;
+        }
+        #stick {
+            position: absolute;
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            background: #00a8ff;
+            box-shadow: 0 0 16px rgba(0, 168, 255, 0.5);
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+        .telemetry {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            background: #161616;
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            font-family: monospace;
+            font-size: 0.95rem;
+            margin-bottom: 1.25rem;
+            box-sizing: border-box;
+        }
+        .limit-group {
+            width: 100%;
+            margin-bottom: 1.25rem;
+        }
+        .label-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.9rem;
+            margin-bottom: 0.4rem;
+        }
+        input[type="range"] {
+            width: 100%;
+            accent-color: #00a8ff;
+        }
+        .btn-stop {
+            width: 100%;
+            padding: 0.9rem;
+            border: none;
+            border-radius: 8px;
+            background: #e84118;
+            color: #fff;
+            font-size: 1rem;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn-stop:active { opacity: 0.85; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h2>Sabertooth 2x12</h2>
+        <div class="status">{{ uart_status }}</div>
+
+        <div id="joystick-zone">
+            <div id="stick"></div>
+        </div>
+
+        <div class="telemetry">
+            <span>M1 (L): <strong id="m1-out">0</strong></span>
+            <span>M2 (R): <strong id="m2-out">0</strong></span>
+        </div>
+
+        <div class="limit-group">
+            <div class="label-row">
+                <span>Max Throttle Limit</span>
+                <span id="limit-val">60%</span>
+            </div>
+            <input type="range" id="throttle-limit" min="10" max="100" value="60">
+        </div>
+
+        <button class="btn-stop" onclick="emergencyStop()">E-STOP</button>
+    </div>
+
+    <script>
+        const zone = document.getElementById("joystick-zone");
+        const stick = document.getElementById("stick");
+        const m1Out = document.getElementById("m1-out");
+        const m2Out = document.getElementById("m2-out");
+        const limitSlider = document.getElementById("throttle-limit");
+        const limitVal = document.getElementById("limit-val");
+
+        const maxRadius = 88; // Max pixel travel from center
+        let normX = 0.0;
+        let normY = 0.0;
+        let dragging = false;
+        let lastSent = 0;
+
+        limitSlider.addEventListener("input", () => {
+            limitVal.textContent = limitSlider.value + "%";
+        });
+
+        function updateStickPosition(clientX, clientY) {
+            const rect = zone.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+
+            let dx = clientX - centerX;
+            let dy = clientY - centerY;
+            const dist = Math.hypot(dx, dy);
+
+            if (dist > maxRadius) {
+                dx = (dx / dist) * maxRadius;
+                dy = (dy / dist) * maxRadius;
+            }
+
+            stick.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+
+            // Invert Y so pushing up yields positive forward throttle
+            normX = dx / maxRadius;
+            normY = -dy / maxRadius;
+
+            // Apply small center deadzone
+            if (Math.hypot(normX, normY) < 0.08) {
+                normX = 0.0;
+                normY = 0.0;
+            }
+        }
+
+        function resetStick() {
+            dragging = false;
+            normX = 0.0;
+            normY = 0.0;
+            stick.style.transform = "translate(-50%, -50%)";
+            sendCommand(true);
+        }
+
+        zone.addEventListener("pointerdown", (e) => {
+            dragging = true;
+            zone.setPointerCapture(e.pointerId);
+            updateStickPosition(e.clientX, e.clientY);
+            sendCommand(true);
+        });
+
+        zone.addEventListener("pointermove", (e) => {
+            if (!dragging) return;
+            updateStickPosition(e.clientX, e.clientY);
+            sendCommand(false);
+        });
+
+        zone.addEventListener("pointerup", resetStick);
+        zone.addEventListener("pointercancel", resetStick);
+
+        function sendCommand(force) {
+            const now = performance.now();
+            // Rate limit network updates to ~20Hz unless forced (e.g., on release)
+            if (!force && now - lastSent < 50) return;
+            lastSent = now;
+
+            const scale = parseInt(limitSlider.value, 10) / 100.0;
+            const payload = {
+                x: +(normX * scale).toFixed(3),
+                y: +(normY * scale).toFixed(3)
+            };
+
+            fetch("/api/drive", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+            .then(r => r.json())
+            .then(data => {
+                m1Out.textContent = data.m1;
+                m2Out.textContent = data.m2;
+            })
+            .catch(() => {});
+        }
+
+        function emergencyStop() {
+            dragging = false;
+            normX = 0.0;
+            normY = 0.0;
+            stick.style.transform = "translate(-50%, -50%)";
+            m1Out.textContent = "0";
+            m2Out.textContent = "0";
+            fetch("/api/stop", { method: "POST" }).catch(() => {});
+        }
+
+        // Keep-alive loop to satisfy backend watchdog while joystick is held steady
+        setInterval(() => {
+            if (dragging || normX !== 0.0 || normY !== 0.0) {
+                sendCommand(true);
+            }
+        }, 250);
+    </script>
+</body>
+</html>

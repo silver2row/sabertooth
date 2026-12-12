@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sabertooth 2x12 Control</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #121212;
+            color: #e0e0e0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem;
+            margin: 0;
+        }
+        .card {
+            background: #1e1e1e;
+            border-radius: 12px;
+            padding: 1.5rem 2rem;
+            width: 100%;
+            max-width: 420px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+        }
+        h2 { margin-top: 0; text-align: center; }
+        .status {
+            font-size: 0.85rem;
+            text-align: center;
+            color: #888;
+            margin-bottom: 1.5rem;
+        }
+        .control-group { margin-bottom: 1.5rem; }
+        .label-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+        }
+        input[type="range"] {
+            width: 100%;
+            accent-color: #00a8ff;
+            cursor: pointer;
+        }
+        .btn-row {
+            display: flex;
+            gap: 1rem;
+        }
+        button {
+            flex: 1;
+            padding: 0.9rem;
+            border: none;
+            border-radius: 8px;
+            font-size: 1rem;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn-zero { background: #333; color: #fff; }
+        .btn-stop { background: #e84118; color: #fff; }
+        button:active { opacity: 0.85; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h2>Sabertooth 2x12</h2>
+        <div class="status">{{ uart_status }}</div>
+
+        <div class="control-group">
+            <div class="label-row">
+                <span>Motor 1</span>
+                <span id="m1-val">0</span>
+            </div>
+            <input type="range" id="m1" min="-127" max="127" value="0">
+        </div>
+
+        <div class="control-group">
+            <div class="label-row">
+                <span>Motor 2</span>
+                <span id="m2-val">0</span>
+            </div>
+            <input type="range" id="m2" min="-127" max="127" value="0">
+        </div>
+
+        <div class="btn-row">
+            <button class="btn-zero" onclick="stopMotors()">Zero Sliders</button>
+            <button class="btn-stop" onclick="stopMotors()">E-STOP</button>
+        </div>
+    </div>
+
+    <script>
+        const m1Slider = document.getElementById("m1");
+        const m2Slider = document.getElementById("m2");
+        const m1Val = document.getElementById("m1-val");
+        const m2Val = document.getElementById("m2-val");
+
+        function sendDrive() {
+            const m1 = parseInt(m1Slider.value, 10);
+            const m2 = parseInt(m2Slider.value, 10);
+            m1Val.textContent = m1;
+            m2Val.textContent = m2;
+
+            fetch("/api/drive", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ m1, m2 })
+            }).catch(() => {});
+        }
+
+        function stopMotors() {
+            m1Slider.value = 0;
+            m2Slider.value = 0;
+            m1Val.textContent = "0";
+            m2Val.textContent = "0";
+
+            fetch("/api/stop", { method: "POST" }).catch(() => {});
+        }
+
+        m1Slider.addEventListener("input", sendDrive);
+        m2Slider.addEventListener("input", sendDrive);
+
+        // Keep-alive heartbeat every 400ms while motors are active
+        setInterval(() => {
+            if (parseInt(m1Slider.value, 10) !== 0 || parseInt(m2Slider.value, 10) !== 0) {
+                sendDrive();
+            }
+        }, 400);
+    </script>
+</body>
+</html>
