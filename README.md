@@ -76,3 +76,9 @@ and a switch that allows you to manage the chip addresses for different uses, i.
     Once things are connnected:
 
 test it out...
+
+And if you are looking for a pure python3 implementation of the library, check out the files in:
+
+`https://github.com/silver2row/sabertooth/tree/master/src/Flask_Types_Source`
+
+There you can find and test termios and other Flask types of data for procuring movement...
